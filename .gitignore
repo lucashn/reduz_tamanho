@@ -1,0 +1,49 @@
+# Artefatos de build e compilação
+dist/
+bin/
+obj/
+*.exe
+*.dll
+*.pdb
+*.cache
+assets/app.ico
+
+# FFmpeg local/portátil e arquivos temporários
+ffmpeg/
+*.zip
+*.tmp
+*.log
+
+# Vídeos de teste e saídas geradas
+*.mp4
+*.mov
+*.mkv
+*.avi
+*.wmv
+*.webm
+*.flv
+*.m4v
+*.3gp
+*.3g2
+*.mts
+*.m2ts
+*.ts
+*.mpg
+*.mpeg
+*.vob
+*.ogv
+
+# IDEs e editores
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.sln.docstates
+
+# Arquivos do Windows
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+*.lnk
