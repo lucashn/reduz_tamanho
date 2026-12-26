@@ -14,10 +14,6 @@ if (-not (Test-Path $csc)) {
     throw "Compilador C# nao encontrado em: $csc"
 }
 
-if (-not (Test-Path $iconPath)) {
-    & (Join-Path $assetsDir "generate_icon.ps1") -OutputPath $iconPath
-}
-
 if (-not (Test-Path $distDir)) {
     New-Item -ItemType Directory -Path $distDir -Force | Out-Null
 }
