@@ -6,7 +6,6 @@ obj/
 *.dll
 *.pdb
 *.cache
-assets/app.ico
 
 # FFmpeg local/portátil e arquivos temporários
 ffmpeg/
