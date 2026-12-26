@@ -1,11 +1,11 @@
 # ReduzTamanho
 
-Aplicativo nativo do Windows (executável único, sem dependências externas) que adiciona a opção **"Reduzir tamanho do vídeo"** ao menu de contexto para arquivos de vídeo. Ideal para diminuir o tamanho de gravações de apresentações de banda feitas em celulares, mantendo o áudio original.
+Aplicativo nativo do Windows que adiciona a opção **"Reduzir tamanho do vídeo"** ao menu de contexto para arquivos de vídeo. Ideal para diminuir o tamanho de gravações de apresentações de banda feitas em celulares, mantendo o áudio original.
 
 ## Como usar
 
-1. Execute **`dist\ReduzTamanho.exe`** diretamente (sem argumentos).
-2. Clique em **"Instalar no Menu"** (não precisa de permissão de administrador — usa apenas `HKCU`).
+1. Execute **`ReduzTamanho.exe`** diretamente.
+2. Clique em **"Instalar no Menu"** (não precisa de permissão de administrador).
 3. Opcional: clique em **"Baixar FFmpeg"** para já deixar o motor de conversão pronto para uso offline. Se pular este passo, ele será baixado automaticamente na primeira conversão.
 4. No Windows Explorer, clique com o botão direito em um ou mais vídeos:
    - **Windows 11**: clique em *"Mostrar mais opções"* (ou use `Shift + botão direito`).
