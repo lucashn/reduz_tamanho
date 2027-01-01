@@ -33,34 +33,20 @@ namespace ReduzTamanho
 
         private CancellationTokenSource _downloadCts;
         private bool _isDownloading;
+        private bool _closeAfterCancel;
 
         public SetupForm()
         {
             InitializeComponents();
-            TryLoadAppIcon();
+            UiHelpers.TryLoadAppIcon(this);
             RefreshStatus();
-        }
-
-        private void TryLoadAppIcon()
-        {
-            try
-            {
-                Icon ico = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-                if (ico != null)
-                {
-                    this.Icon = ico;
-                }
-            }
-            catch
-            {
-            }
         }
 
         private void InitializeComponents()
         {
             this.SuspendLayout();
 
-            this.Text = "ReduzTamanho — Configuração";
+            this.Text = string.Format("ReduzTamanho {0} — Configuração", AppInfo.Version);
             this.StartPosition = FormStartPosition.CenterScreen;
             this.FormBorderStyle = FormBorderStyle.FixedDialog;
             this.MaximizeBox = false;
@@ -75,13 +61,21 @@ namespace ReduzTamanho
             lblTitle.Font = new Font("Segoe UI Semibold", 17F, FontStyle.Bold, GraphicsUnit.Point);
             lblTitle.ForeColor = PrimaryText;
             lblTitle.Location = new Point(28, 22);
-            lblTitle.Size = new Size(584, 34);
+            lblTitle.Size = new Size(460, 34);
             lblTitle.TextAlign = ContentAlignment.MiddleLeft;
+
+            Label lblVersion = new Label();
+            lblVersion.Text = AppInfo.Version;
+            lblVersion.Font = new Font("Segoe UI", 9.5F, FontStyle.Regular, GraphicsUnit.Point);
+            lblVersion.ForeColor = SecondaryText;
+            lblVersion.Location = new Point(500, 28);
+            lblVersion.Size = new Size(112, 26);
+            lblVersion.TextAlign = ContentAlignment.MiddleRight;
 
             Label lblSubtitle = new Label();
             lblSubtitle.Text =
-                "Reduza o tamanho de vídeos pelo menu de contexto do Windows, 100% offline.\n" +
-                "O arquivo original nunca é alterado — sempre é criada uma cópia reduzida.";
+                "Reduza vídeos e converta arquivos WAV para MP3 pelo menu de contexto, 100% offline.\n" +
+                "O arquivo original nunca é alterado — sempre é criado um novo arquivo.";
             lblSubtitle.Font = new Font("Segoe UI", 9.5F, FontStyle.Regular, GraphicsUnit.Point);
             lblSubtitle.ForeColor = SecondaryText;
             lblSubtitle.Location = new Point(28, 60);
@@ -89,7 +83,7 @@ namespace ReduzTamanho
             lblSubtitle.TextAlign = ContentAlignment.TopLeft;
 
             // Card 1: Menu de Contexto
-            Panel menuCard = CreateCard(28, 120, 584, 134);
+            Panel menuCard = UiHelpers.CreateCard(28, 120, 584, 134, CardColor, BorderColor);
 
             Label lblMenuTitle = new Label();
             lblMenuTitle.Text = "1. Menu de Contexto do Windows";
@@ -107,7 +101,7 @@ namespace ReduzTamanho
 
             _lblMenuDetail = new Label();
             _lblMenuDetail.Location = new Point(20, 76);
-            _lblMenuDetail.Size = new Size(356, 44);
+            _lblMenuDetail.Size = new Size(356, 46);
             _lblMenuDetail.Font = new Font("Segoe UI", 8.75F, FontStyle.Regular, GraphicsUnit.Point);
             _lblMenuDetail.ForeColor = SecondaryText;
             _lblMenuDetail.TextAlign = ContentAlignment.TopLeft;
@@ -144,7 +138,7 @@ namespace ReduzTamanho
             menuCard.Controls.Add(_btnUninstallMenu);
 
             // Card 2: FFmpeg
-            Panel ffmpegCard = CreateCard(28, 270, 584, 158);
+            Panel ffmpegCard = UiHelpers.CreateCard(28, 270, 584, 158, CardColor, BorderColor);
 
             Label lblFfmpegTitle = new Label();
             lblFfmpegTitle.Text = "2. FFmpeg (motor de conversão offline)";
@@ -215,7 +209,7 @@ namespace ReduzTamanho
 
             // Rodapé
             Label lblWin11Note = new Label();
-            lblWin11Note.Text = "No Windows 11, clique com o botão direito em um ou mais vídeos → \"Mostrar mais opções\" (ou Shift + botão direito) → \"Reduzir tamanho do vídeo\".";
+            lblWin11Note.Text = "No Windows 11, clique com o botão direito em vídeos ou arquivos WAV → \"Mostrar mais opções\" (ou Shift + botão direito).";
             lblWin11Note.Font = new Font("Segoe UI", 8.5F, FontStyle.Regular, GraphicsUnit.Point);
             lblWin11Note.ForeColor = SecondaryText;
             lblWin11Note.Location = new Point(28, 442);
@@ -232,7 +226,10 @@ namespace ReduzTamanho
             btnClose.Padding = new Padding(8, 2, 8, 2);
             btnClose.Click += delegate(object s, EventArgs e) { this.Close(); };
 
+            this.CancelButton = btnClose;
+
             this.Controls.Add(lblTitle);
+            this.Controls.Add(lblVersion);
             this.Controls.Add(lblSubtitle);
             this.Controls.Add(menuCard);
             this.Controls.Add(ffmpegCard);
@@ -245,22 +242,6 @@ namespace ReduzTamanho
             this.PerformLayout();
         }
 
-        private Panel CreateCard(int x, int y, int width, int height)
-        {
-            Panel card = new Panel();
-            card.Location = new Point(x, y);
-            card.Size = new Size(width, height);
-            card.BackColor = CardColor;
-            card.Paint += delegate(object s, PaintEventArgs e)
-            {
-                using (Pen pen = new Pen(BorderColor, 1))
-                {
-                    e.Graphics.DrawRectangle(pen, 0, 0, card.Width - 1, card.Height - 1);
-                }
-            };
-            return card;
-        }
-
         private void RefreshStatus()
         {
             string registeredPath;
@@ -270,7 +251,7 @@ namespace ReduzTamanho
             {
                 _lblMenuStatus.ForeColor = AccentGreen;
                 _lblMenuStatus.Text = "● Instalado";
-                _lblMenuDetail.Text = "Atalho ativo para arquivos de vídeo (não requer permissão de administrador).";
+                _lblMenuDetail.Text = "Atalhos ativos para vídeos e arquivos WAV (não requer permissão de administrador).";
                 _btnInstallMenu.Text = "Reinstalar";
                 _btnUninstallMenu.Enabled = true;
             }
@@ -278,15 +259,16 @@ namespace ReduzTamanho
             {
                 _lblMenuStatus.ForeColor = AccentOrange;
                 _lblMenuStatus.Text = "● Atualização recomendada";
-                _lblMenuDetail.Text = string.Format("Registrado em: {0}", registeredPath);
-                _btnInstallMenu.Text = "Atualizar atalho";
+                _lblMenuDetail.Text = string.Format("Atualize para ativar vídeos e WAV no caminho atual.\nAtual: {0}",
+                    UiHelpers.ShortenPathMiddle(registeredPath, 42));
+                _btnInstallMenu.Text = "Atualizar atalhos";
                 _btnUninstallMenu.Enabled = true;
             }
             else
             {
                 _lblMenuStatus.ForeColor = AccentRed;
                 _lblMenuStatus.Text = "● Não instalado";
-                _lblMenuDetail.Text = "Clique em \"Instalar no Menu\" para adicionar o atalho aos seus arquivos de vídeo.";
+                _lblMenuDetail.Text = "Clique em \"Instalar no Menu\" para adicionar os atalhos a vídeos e arquivos WAV.";
                 _btnInstallMenu.Text = "Instalar no Menu";
                 _btnUninstallMenu.Enabled = false;
             }
@@ -296,7 +278,10 @@ namespace ReduzTamanho
             {
                 _lblFfmpegStatus.ForeColor = AccentGreen;
                 _lblFfmpegStatus.Text = "● Pronto para uso offline";
-                _lblFfmpegDetail.Text = string.Format("{0}\n{1}", ffmpeg.SourceLabel, Path.GetDirectoryName(ffmpeg.FfmpegPath));
+                string dir = Path.GetDirectoryName(ffmpeg.FfmpegPath);
+                _lblFfmpegDetail.Text = string.Format("{0}\n{1}",
+                    ffmpeg.SourceLabel,
+                    UiHelpers.ShortenPathMiddle(dir, 46));
                 _btnDownloadFfmpeg.Text = _isDownloading ? "Cancelar download" : "Baixar novamente";
                 _btnOpenFfmpegFolder.Enabled = true;
             }
@@ -318,7 +303,7 @@ namespace ReduzTamanho
                 RefreshStatus();
                 MessageBox.Show(
                     this,
-                    "Item \"Reduzir tamanho do vídeo\" instalado no menu de contexto com sucesso!\n\nNo Windows 11, clique com o botão direito em um ou mais vídeos e escolha \"Mostrar mais opções\" (ou use Shift + botão direito).",
+                    "Atalhos \"Reduzir tamanho do vídeo\" (vídeos) e \"Converter WAV para MP3\" (.wav) instalados no menu de contexto com sucesso!\n\nNo Windows 11, clique com o botão direito nos arquivos e escolha \"Mostrar mais opções\" (ou use Shift + botão direito).",
                     "Instalado",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Information);
@@ -342,7 +327,7 @@ namespace ReduzTamanho
                 RefreshStatus();
                 MessageBox.Show(
                     this,
-                    "Item removido do menu de contexto.",
+                    "Atalhos removidos do menu de contexto.",
                     "Removido",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Information);
@@ -370,6 +355,7 @@ namespace ReduzTamanho
             }
 
             _isDownloading = true;
+            _closeAfterCancel = false;
             _downloadCts = new CancellationTokenSource();
             _btnDownloadFfmpeg.Text = "Cancelar download";
             _btnDownloadFfmpeg.BackColor = AccentRed;
@@ -385,46 +371,40 @@ namespace ReduzTamanho
                     {
                         return;
                     }
-                    if (info.TotalBytes > 0)
-                    {
-                        if (_progressDownload.Style != ProgressBarStyle.Continuous)
-                        {
-                            _progressDownload.Style = ProgressBarStyle.Continuous;
-                        }
-                        int val = info.Percent;
-                        if (val < 0) val = 0;
-                        if (val > 100) val = 100;
-                        _progressDownload.Value = val;
-                    }
-                    else if (info.Stage != null && info.Stage.IndexOf("Extraindo", StringComparison.OrdinalIgnoreCase) >= 0)
-                    {
-                        _progressDownload.Style = ProgressBarStyle.Marquee;
-                    }
-                    _lblDownloadStage.Text = info.Stage ?? string.Empty;
+                    UiHelpers.ApplyDownloadProgress(_progressDownload, _lblDownloadStage, info);
                 });
 
                 await FfmpegManager.DownloadAndInstallAsync(progress, _downloadCts.Token);
-                _lblDownloadStage.Text = "Download concluído!";
-                MessageBox.Show(
-                    this,
-                    "FFmpeg instalado com sucesso! Agora o programa funciona 100% offline.",
-                    "Pronto",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Information);
+                if (!_closeAfterCancel)
+                {
+                    _lblDownloadStage.Text = "Download concluído!";
+                    MessageBox.Show(
+                        this,
+                        "FFmpeg instalado com sucesso! Agora o programa funciona 100% offline.",
+                        "Pronto",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Information);
+                }
             }
             catch (OperationCanceledException)
             {
-                _lblDownloadStage.Text = "Download cancelado.";
+                if (!_closeAfterCancel)
+                {
+                    _lblDownloadStage.Text = "Download cancelado.";
+                }
             }
             catch (Exception ex)
             {
-                _lblDownloadStage.Text = "Erro ao baixar FFmpeg.";
-                MessageBox.Show(
-                    this,
-                    ex.Message,
-                    "Erro no download",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Error);
+                if (!_closeAfterCancel)
+                {
+                    _lblDownloadStage.Text = "Erro ao baixar FFmpeg.";
+                    MessageBox.Show(
+                        this,
+                        ex.Message,
+                        "Erro no download",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Error);
+                }
             }
             finally
             {
@@ -436,7 +416,14 @@ namespace ReduzTamanho
                     _downloadCts.Dispose();
                     _downloadCts = null;
                 }
-                RefreshStatus();
+                if (_closeAfterCancel && !this.IsDisposed)
+                {
+                    this.Close();
+                }
+                else if (!this.IsDisposed)
+                {
+                    RefreshStatus();
+                }
             }
         }
 
@@ -462,9 +449,18 @@ namespace ReduzTamanho
 
         private void OnFormClosing(object sender, FormClosingEventArgs e)
         {
-            if (_isDownloading && _downloadCts != null)
+            if (_isDownloading && e.CloseReason == CloseReason.UserClosing)
             {
-                _downloadCts.Cancel();
+                e.Cancel = true;
+                if (!_closeAfterCancel)
+                {
+                    _closeAfterCancel = true;
+                    _lblDownloadStage.Text = "Cancelando download...";
+                    if (_downloadCts != null)
+                    {
+                        _downloadCts.Cancel();
+                    }
+                }
             }
         }
     }

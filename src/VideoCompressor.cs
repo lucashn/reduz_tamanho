@@ -55,6 +55,36 @@ namespace ReduzTamanho
             return Path.Combine(dir, string.Format("{0}{1}_{2}.mp4", baseName, suffix, DateTime.Now.ToString("yyyyMMddHHmmss")));
         }
 
+        public static string BuildUniqueAudioOutputPath(string inputPath)
+        {
+            string fullInput = Path.GetFullPath(inputPath);
+            string dir = Path.GetDirectoryName(fullInput);
+            if (string.IsNullOrEmpty(dir))
+            {
+                dir = Environment.CurrentDirectory;
+            }
+            string baseName = Path.GetFileNameWithoutExtension(fullInput);
+
+            string candidate = Path.Combine(dir, baseName + ".mp3");
+            if (!File.Exists(candidate) && !string.Equals(candidate, fullInput, StringComparison.OrdinalIgnoreCase))
+            {
+                return candidate;
+            }
+
+            int counter = 2;
+            while (counter < 10000)
+            {
+                candidate = Path.Combine(dir, string.Format("{0} ({1}).mp3", baseName, counter));
+                if (!File.Exists(candidate) && !string.Equals(candidate, fullInput, StringComparison.OrdinalIgnoreCase))
+                {
+                    return candidate;
+                }
+                counter++;
+            }
+
+            return Path.Combine(dir, string.Format("{0}_{1}.mp3", baseName, DateTime.Now.ToString("yyyyMMddHHmmss")));
+        }
+
         public static VideoProbeInfo ParseFfprobeFlatOutput(string flatOutput)
         {
             VideoProbeInfo info = new VideoProbeInfo();
@@ -269,6 +299,19 @@ namespace ReduzTamanho
                 outputPath);
         }
 
+        public static string BuildAudioFfmpegArguments(
+            string inputPath,
+            string outputPath,
+            CompressionMode mode)
+        {
+            string bitrate = mode == CompressionMode.Standard ? "320k" : "128k";
+            return string.Format(
+                "-hide_banner -loglevel error -progress pipe:1 -nostats -y -i \"{0}\" -vn -map 0:a:0 -map_metadata 0 -c:a libmp3lame -b:a {1} -id3v2_version 3 \"{2}\"",
+                inputPath,
+                bitrate,
+                outputPath);
+        }
+
         public static VideoProbeInfo ProbeVideo(string ffprobePath, string inputPath, CancellationToken cancellationToken)
         {
             string args = string.Format(
@@ -447,6 +490,8 @@ namespace ReduzTamanho
                 return result;
             }
 
+            PreserveTimestampsSafe(job.InputPath, outputPath);
+
             try
             {
                 FileInfo outInfo = new FileInfo(outputPath);
@@ -458,6 +503,94 @@ namespace ReduzTamanho
             }
 
             result.AudioReencoded = forceReencodeAudio;
+            result.Success = true;
+            return result;
+        }
+
+        public static CompressionResult ConvertWavToMp3Single(
+            FfmpegLocation ffmpeg,
+            CompressionJob job,
+            CompressionMode mode,
+            int jobIndex,
+            int totalJobs,
+            Action<CompressionProgress> onProgress,
+            CancellationToken cancellationToken)
+        {
+            CompressionResult result = new CompressionResult();
+            result.InputPath = job.InputPath;
+            result.OriginalBytes = job.OriginalBytes;
+
+            if (!File.Exists(job.InputPath))
+            {
+                result.ErrorMessage = "Arquivo original não encontrado.";
+                return result;
+            }
+
+            string outputPath = BuildUniqueAudioOutputPath(job.InputPath);
+            result.OutputPath = outputPath;
+
+            VideoProbeInfo probe = null;
+            try
+            {
+                probe = ProbeVideo(ffmpeg.FfprobePath, job.InputPath, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                result.Canceled = true;
+                return result;
+            }
+            catch
+            {
+                probe = null;
+            }
+
+            string args = BuildAudioFfmpegArguments(job.InputPath, outputPath, mode);
+            double durationSeconds = (probe != null && probe.DurationSeconds > 0) ? probe.DurationSeconds : 0;
+
+            Stopwatch sw = Stopwatch.StartNew();
+            string errorText;
+            bool canceled;
+            int exitCode = RunFfmpegArgs(
+                ffmpeg.FfmpegPath,
+                args,
+                Path.GetFileName(job.InputPath),
+                durationSeconds,
+                jobIndex,
+                totalJobs,
+                sw,
+                onProgress,
+                cancellationToken,
+                out errorText,
+                out canceled);
+
+            if (canceled)
+            {
+                DeleteFileSafe(outputPath);
+                result.Canceled = true;
+                return result;
+            }
+
+            if (exitCode != 0 || !File.Exists(outputPath))
+            {
+                DeleteFileSafe(outputPath);
+                result.ErrorMessage = string.IsNullOrEmpty(errorText)
+                    ? string.Format("O FFmpeg terminou com erro (código {0}).", exitCode)
+                    : errorText.Trim();
+                return result;
+            }
+
+            PreserveTimestampsSafe(job.InputPath, outputPath);
+
+            try
+            {
+                FileInfo outInfo = new FileInfo(outputPath);
+                result.OutputBytes = outInfo.Length;
+            }
+            catch
+            {
+                result.OutputBytes = 0;
+            }
+
             result.Success = true;
             return result;
         }
@@ -477,10 +610,38 @@ namespace ReduzTamanho
             out string errorOutput,
             out bool canceled)
         {
-            canceled = false;
             string args = BuildFfmpegArguments(job.InputPath, outputPath, mode, probe, forceReencodeAudio);
             double durationSeconds = (probe != null && probe.DurationSeconds > 0) ? probe.DurationSeconds : 0;
             string fileName = Path.GetFileName(job.InputPath);
+
+            return RunFfmpegArgs(
+                ffmpegPath,
+                args,
+                fileName,
+                durationSeconds,
+                jobIndex,
+                totalJobs,
+                sw,
+                onProgress,
+                cancellationToken,
+                out errorOutput,
+                out canceled);
+        }
+
+        private static int RunFfmpegArgs(
+            string ffmpegPath,
+            string args,
+            string fileName,
+            double durationSeconds,
+            int jobIndex,
+            int totalJobs,
+            Stopwatch sw,
+            Action<CompressionProgress> onProgress,
+            CancellationToken cancellationToken,
+            out string errorOutput,
+            out bool canceled)
+        {
+            canceled = false;
 
             ProcessStartInfo psi = new ProcessStartInfo();
             psi.FileName = ffmpegPath;
@@ -585,6 +746,7 @@ namespace ReduzTamanho
                         p.TotalJobs = totalJobs;
                         p.CurrentFileName = fileName;
                         p.Percent = percent;
+                        p.IsIndeterminate = (durationSeconds <= 0);
                         p.Elapsed = sw.Elapsed;
                         p.EstimatedRemaining = eta;
                         p.StatusText = durationSeconds > 0
@@ -634,8 +796,27 @@ namespace ReduzTamanho
                     proc.WaitForExit();
                 }
 
-                errorOutput = stderr.ToString();
+                lock (stderr)
+                {
+                    errorOutput = stderr.ToString();
+                }
                 return canceled ? -1 : proc.ExitCode;
+            }
+        }
+
+        private static void PreserveTimestampsSafe(string sourcePath, string destPath)
+        {
+            try
+            {
+                if (File.Exists(sourcePath) && File.Exists(destPath))
+                {
+                    DateTime modifiedUtc = File.GetLastWriteTimeUtc(sourcePath);
+                    File.SetLastWriteTimeUtc(destPath, modifiedUtc);
+                }
+            }
+            catch
+            {
+                // Ignora se o sistema de arquivos não permitir ajustar a data.
             }
         }
 

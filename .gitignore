@@ -13,7 +13,7 @@ ffmpeg/
 *.tmp
 *.log
 
-# Vídeos de teste e saídas geradas
+# Vídeos e áudios de teste e saídas geradas
 *.mp4
 *.mov
 *.mkv
@@ -31,6 +31,8 @@ ffmpeg/
 *.mpeg
 *.vob
 *.ogv
+*.wav
+*.mp3
 
 # IDEs e editores
 .vs/

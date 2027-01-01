@@ -1,7 +1,14 @@
 using System;
+using System.IO;
 
 namespace ReduzTamanho
 {
+    public enum JobKind
+    {
+        VideoCompress,
+        WavToMp3
+    }
+
     public enum CompressionMode
     {
         Standard,
@@ -40,7 +47,7 @@ namespace ReduzTamanho
             InputPath = inputPath;
             try
             {
-                System.IO.FileInfo fi = new System.IO.FileInfo(inputPath);
+                FileInfo fi = new FileInfo(inputPath);
                 if (fi.Exists)
                 {
                     OriginalBytes = fi.Length;
@@ -59,6 +66,7 @@ namespace ReduzTamanho
         public int TotalJobs { get; set; }
         public string CurrentFileName { get; set; }
         public double Percent { get; set; }
+        public bool IsIndeterminate { get; set; }
         public TimeSpan Elapsed { get; set; }
         public TimeSpan? EstimatedRemaining { get; set; }
         public string StatusText { get; set; }
@@ -96,6 +104,23 @@ namespace ReduzTamanho
 
     public static class FormatHelper
     {
+        public static bool IsWavFile(string path)
+        {
+            if (string.IsNullOrEmpty(path))
+            {
+                return false;
+            }
+            try
+            {
+                string ext = Path.GetExtension(path);
+                return string.Equals(ext, ".wav", StringComparison.OrdinalIgnoreCase);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         public static string FormatBytes(long bytes)
         {
             if (bytes < 0)
@@ -139,6 +164,20 @@ namespace ReduzTamanho
 
         public static string GetModeDisplayName(CompressionMode mode)
         {
+            return GetModeDisplayName(JobKind.VideoCompress, mode);
+        }
+
+        public static string GetModeDisplayName(JobKind kind, CompressionMode mode)
+        {
+            if (kind == JobKind.WavToMp3)
+            {
+                if (mode == CompressionMode.Standard)
+                {
+                    return "Melhor Qualidade (MP3 320 kbps)";
+                }
+                return "Mais Leve (MP3 128 kbps)";
+            }
+
             if (mode == CompressionMode.Standard)
             {
                 return "Redução Padrão";

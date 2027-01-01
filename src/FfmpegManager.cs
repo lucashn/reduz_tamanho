@@ -167,66 +167,99 @@ namespace ReduzTamanho
             string targetDir = LocalAppFfmpegDir;
             Directory.CreateDirectory(targetDir);
 
-            string tempZip = Path.Combine(targetDir, "ffmpeg_download.tmp.zip");
-            Exception lastError = null;
+            string tempZip = Path.Combine(
+                targetDir,
+                string.Format("ffmpeg_download_{0}.tmp.zip", Guid.NewGuid().ToString("N")));
 
-            for (int i = 0; i < DownloadUrls.Length; i++)
+            Exception lastDownloadError = null;
+            bool downloaded = false;
+
+            try
             {
-                string url = DownloadUrls[i];
+                for (int i = 0; i < DownloadUrls.Length; i++)
+                {
+                    string url = DownloadUrls[i];
+                    try
+                    {
+                        DeleteFileSafe(tempZip);
+
+                        if (progress != null)
+                        {
+                            DownloadProgressInfo info = new DownloadProgressInfo();
+                            info.Stage = i == 0
+                                ? "Baixando FFmpeg..."
+                                : "Tentando servidor alternativo para baixar FFmpeg...";
+                            info.Percent = 0;
+                            progress.Report(info);
+                        }
+
+                        await DownloadFileAsync(url, tempZip, progress, cancellationToken).ConfigureAwait(false);
+                        cancellationToken.ThrowIfCancellationRequested();
+                        downloaded = true;
+                        break;
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
+                    }
+                    catch (Exception ex)
+                    {
+                        DeleteFileSafe(tempZip);
+                        lastDownloadError = ex;
+                    }
+                }
+
+                if (!downloaded)
+                {
+                    if (lastDownloadError != null)
+                    {
+                        throw new InvalidOperationException(
+                            "Não foi possível baixar o FFmpeg automaticamente. Verifique sua conexão com a internet e tente novamente.\n\nDetalhes: " + lastDownloadError.Message,
+                            lastDownloadError);
+                    }
+                    throw new InvalidOperationException("Não foi possível baixar o FFmpeg automaticamente.");
+                }
+
+                if (progress != null)
+                {
+                    DownloadProgressInfo extractInfo = new DownloadProgressInfo();
+                    extractInfo.Stage = "Extraindo ffmpeg.exe e ffprobe.exe...";
+                    extractInfo.Percent = 100;
+                    progress.Report(extractInfo);
+                }
+
                 try
                 {
-                    DeleteFileSafe(tempZip);
-
-                    if (progress != null)
-                    {
-                        DownloadProgressInfo info = new DownloadProgressInfo();
-                        info.Stage = i == 0
-                            ? "Baixando FFmpeg..."
-                            : "Tentando servidor alternativo para baixar FFmpeg...";
-                        info.Percent = 0;
-                        progress.Report(info);
-                    }
-
-                    await DownloadFileAsync(url, tempZip, progress, cancellationToken).ConfigureAwait(false);
-                    cancellationToken.ThrowIfCancellationRequested();
-
-                    if (progress != null)
-                    {
-                        DownloadProgressInfo extractInfo = new DownloadProgressInfo();
-                        extractInfo.Stage = "Extraindo ffmpeg.exe e ffprobe.exe...";
-                        extractInfo.Percent = 100;
-                        progress.Report(extractInfo);
-                    }
-
                     ExtractBinaries(tempZip, targetDir, cancellationToken);
-                    DeleteFileSafe(tempZip);
-
-                    FfmpegLocation installed = CheckDirectory(targetDir, "Instalado localmente (offline)");
-                    if (installed == null)
-                    {
-                        throw new InvalidOperationException("O pacote baixado não continha ffmpeg.exe e ffprobe.exe.");
-                    }
-                    return installed;
                 }
                 catch (OperationCanceledException)
                 {
-                    DeleteFileSafe(tempZip);
                     throw;
                 }
-                catch (Exception ex)
+                catch (UnauthorizedAccessException ex)
                 {
-                    DeleteFileSafe(tempZip);
-                    lastError = ex;
+                    throw new InvalidOperationException(
+                        "Não foi possível instalar o FFmpeg porque o arquivo atual está em uso ou bloqueado. Feche outras conversões em andamento e tente novamente.\n\nDetalhes: " + ex.Message,
+                        ex);
                 }
-            }
+                catch (IOException ex)
+                {
+                    throw new InvalidOperationException(
+                        "Não foi possível extrair o FFmpeg (verifique se há espaço em disco ou se outra conversão está usando o FFmpeg).\n\nDetalhes: " + ex.Message,
+                        ex);
+                }
 
-            if (lastError != null)
-            {
-                throw new InvalidOperationException(
-                    "Não foi possível baixar o FFmpeg automaticamente. Verifique sua conexão com a internet e tente novamente.\n\nDetalhes: " + lastError.Message,
-                    lastError);
+                FfmpegLocation installed = CheckDirectory(targetDir, "Instalado localmente (offline)");
+                if (installed == null)
+                {
+                    throw new InvalidOperationException("O pacote baixado não continha ffmpeg.exe e ffprobe.exe.");
+                }
+                return installed;
             }
-            throw new InvalidOperationException("Não foi possível baixar o FFmpeg automaticamente.");
+            finally
+            {
+                DeleteFileSafe(tempZip);
+            }
         }
 
         private static async Task DownloadFileAsync(
@@ -242,7 +275,7 @@ namespace ReduzTamanho
             using (HttpClient client = new HttpClient(handler))
             {
                 client.Timeout = TimeSpan.FromMinutes(15);
-                client.DefaultRequestHeaders.UserAgent.ParseAdd("ReduzTamanho/1.0");
+                client.DefaultRequestHeaders.UserAgent.ParseAdd("ReduzTamanho/" + AppInfo.NumericVersion);
 
                 using (HttpResponseMessage response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false))
                 {

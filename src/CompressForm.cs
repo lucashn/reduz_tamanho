@@ -19,6 +19,7 @@ namespace ReduzTamanho
             Completed
         }
 
+        private readonly JobKind _jobKind;
         private readonly object _jobsLock = new object();
         private readonly List<CompressionJob> _jobs = new List<CompressionJob>();
         private readonly HashSet<string> _jobPathSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -28,6 +29,7 @@ namespace ReduzTamanho
         private CompressionMode _selectedMode = CompressionMode.Standard;
         private CancellationTokenSource _cts;
         private bool _isBusy;
+        private bool _closeAfterCancel;
 
         // Cores
         private static readonly Color BgColor = Color.FromArgb(245, 247, 250);
@@ -37,6 +39,7 @@ namespace ReduzTamanho
         private static readonly Color SecondaryText = Color.FromArgb(90, 102, 120);
         private static readonly Color AccentBlue = Color.FromArgb(30, 100, 210);
         private static readonly Color AccentGreen = Color.FromArgb(22, 138, 78);
+        private static readonly Color AccentOrange = Color.FromArgb(196, 118, 20);
         private static readonly Color AccentRed = Color.FromArgb(196, 52, 45);
 
         // Cabeçalho
@@ -65,26 +68,47 @@ namespace ReduzTamanho
         private Button _btnClose;
 
         public CompressForm(IEnumerable<string> initialFiles)
+            : this(initialFiles, DetectKindFromEnumerable(initialFiles))
         {
+        }
+
+        public CompressForm(IEnumerable<string> initialFiles, JobKind kind)
+        {
+            _jobKind = kind;
             InitializeComponents();
-            TryLoadAppIcon();
+            UiHelpers.TryLoadAppIcon(this);
             AddFiles(initialFiles);
             ShowState(UiState.SelectMode);
         }
 
-        private void TryLoadAppIcon()
+        private static JobKind DetectKindFromEnumerable(IEnumerable<string> paths)
         {
-            try
+            if (paths != null)
             {
-                Icon ico = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-                if (ico != null)
+                foreach (string p in paths)
                 {
-                    this.Icon = ico;
+                    if (!string.IsNullOrEmpty(p))
+                    {
+                        return FormatHelper.IsWavFile(p) ? JobKind.WavToMp3 : JobKind.VideoCompress;
+                    }
                 }
             }
-            catch
+            return JobKind.VideoCompress;
+        }
+
+        private bool IsAudioMode
+        {
+            get { return _jobKind == JobKind.WavToMp3; }
+        }
+
+        public int QueuedFileCount
+        {
+            get
             {
-                // Ignora se não conseguir extrair o ícone.
+                lock (_jobsLock)
+                {
+                    return _jobs.Count;
+                }
             }
         }
 
@@ -92,19 +116,24 @@ namespace ReduzTamanho
         {
             this.SuspendLayout();
 
-            this.Text = "Reduzir tamanho do vídeo";
+            this.Text = string.Format("{0} — ReduzTamanho {1}",
+                IsAudioMode ? "Converter WAV para MP3" : "Reduzir tamanho do vídeo",
+                AppInfo.Version);
             this.StartPosition = FormStartPosition.CenterScreen;
             this.FormBorderStyle = FormBorderStyle.FixedDialog;
             this.MaximizeBox = false;
             this.MinimizeBox = true;
+            this.KeyPreview = true;
             this.ClientSize = new Size(640, 464);
             this.BackColor = BgColor;
             this.Font = new Font("Segoe UI", 9.5F, FontStyle.Regular, GraphicsUnit.Point);
             this.FormClosing += OnFormClosing;
+            this.KeyDown += OnFormKeyDown;
+            this.Load += delegate(object s, EventArgs e) { RefreshFileListUi(); };
 
             // Cabeçalho
             _lblTitle = new Label();
-            _lblTitle.Text = "Reduzir tamanho do vídeo";
+            _lblTitle.Text = IsAudioMode ? "Converter WAV para MP3" : "Reduzir tamanho do vídeo";
             _lblTitle.Font = new Font("Segoe UI Semibold", 16F, FontStyle.Bold, GraphicsUnit.Point);
             _lblTitle.ForeColor = PrimaryText;
             _lblTitle.Location = new Point(28, 22);
@@ -112,7 +141,9 @@ namespace ReduzTamanho
             _lblTitle.TextAlign = ContentAlignment.MiddleLeft;
 
             _lblSubtitle = new Label();
-            _lblSubtitle.Text = "Escolha o nível de redução. O arquivo original nunca é alterado —\nserá criada uma cópia reduzida na mesma pasta.";
+            _lblSubtitle.Text = IsAudioMode
+                ? "Escolha a qualidade do MP3. O arquivo original nunca é alterado —\nserá criado um arquivo MP3 com o mesmo nome na mesma pasta."
+                : "Escolha o nível de redução. O arquivo original nunca é alterado —\nserá criada uma cópia reduzida na mesma pasta.";
             _lblSubtitle.Font = new Font("Segoe UI", 9.25F, FontStyle.Regular, GraphicsUnit.Point);
             _lblSubtitle.ForeColor = SecondaryText;
             _lblSubtitle.Location = new Point(28, 58);
@@ -148,26 +179,38 @@ namespace ReduzTamanho
             _lstSelectFiles.HorizontalScrollbar = true;
             _lstSelectFiles.IntegralHeight = false;
 
-            // Card Redução Padrão
+            string card1Title = IsAudioMode ? "Melhor Qualidade" : "Redução Padrão";
+            string card1Desc = IsAudioMode
+                ? "Máxima fidelidade — MP3 320 kbps (ideal para guardar e ouvir)"
+                : "Melhor qualidade — até 1080p, FPS e áudio originais (H.264 MP4)";
+
+            string card2Title = IsAudioMode ? "Mais Leve" : "Redução Agressiva";
+            string card2Desc = IsAudioMode
+                ? "Arquivo bem leve p/ WhatsApp — MP3 128 kbps (menor tamanho)"
+                : "Bem leve p/ WhatsApp — até 720p, máx. 30 fps e áudio original";
+
+            // Card 1 (Padrão / Melhor Qualidade)
             Panel cardStandard = CreateOptionCard(
                 0, 112, 584, 82,
-                "Redução Padrão",
-                "Melhor qualidade — até 1080p, FPS e áudio originais (H.264 MP4)",
+                card1Title,
+                card1Desc,
                 AccentBlue,
                 delegate(object s, EventArgs e) { StartProcessing(CompressionMode.Standard); },
                 out _btnStandard);
 
-            // Card Redução Agressiva
+            // Card 2 (Agressiva / Mais Leve)
             Panel cardAggressive = CreateOptionCard(
                 0, 208, 584, 82,
-                "Redução Agressiva",
-                "Bem leve p/ WhatsApp — até 720p, máx. 30 fps e áudio original",
+                card2Title,
+                card2Desc,
                 AccentGreen,
                 delegate(object s, EventArgs e) { StartProcessing(CompressionMode.Aggressive); },
                 out _btnAggressive);
 
             Label lblTip = new Label();
-            lblTip.Text = "Cópia salva com sufixo _reducao_padrao ou _reducao_agressiva.";
+            lblTip.Text = IsAudioMode
+                ? "Salvo na mesma pasta mantendo o nome original com extensão .mp3."
+                : "Cópia salva com sufixo _reducao_padrao ou _reducao_agressiva.";
             lblTip.ForeColor = SecondaryText;
             lblTip.Font = new Font("Segoe UI", 8.5F, FontStyle.Regular, GraphicsUnit.Point);
             lblTip.Location = new Point(0, 306);
@@ -268,17 +311,7 @@ namespace ReduzTamanho
 
         private void BuildProgressPanel()
         {
-            _panelProgress = new Panel();
-            _panelProgress.Location = new Point(28, 112);
-            _panelProgress.Size = new Size(584, 316);
-            _panelProgress.BackColor = CardColor;
-            _panelProgress.Paint += delegate(object s, PaintEventArgs e)
-            {
-                using (Pen pen = new Pen(BorderColor, 1))
-                {
-                    e.Graphics.DrawRectangle(pen, 0, 0, _panelProgress.Width - 1, _panelProgress.Height - 1);
-                }
-            };
+            _panelProgress = UiHelpers.CreateCard(28, 112, 584, 316, CardColor, BorderColor);
 
             _lblProgressHeading = new Label();
             _lblProgressHeading.Text = "Preparando...";
@@ -340,21 +373,11 @@ namespace ReduzTamanho
             _panelDone.Size = new Size(584, 336);
             _panelDone.BackColor = Color.Transparent;
 
-            Panel summaryCard = new Panel();
-            summaryCard.Location = new Point(0, 0);
-            summaryCard.Size = new Size(584, 88);
-            summaryCard.BackColor = CardColor;
-            summaryCard.Paint += delegate(object s, PaintEventArgs e)
-            {
-                using (Pen pen = new Pen(BorderColor, 1))
-                {
-                    e.Graphics.DrawRectangle(pen, 0, 0, summaryCard.Width - 1, summaryCard.Height - 1);
-                }
-            };
+            Panel summaryCard = UiHelpers.CreateCard(0, 0, 584, 88, CardColor, BorderColor);
 
             _lblDoneSummary = new Label();
             _lblDoneSummary.Text = "Concluído!";
-            _lblDoneSummary.Font = new Font("Segoe UI Semibold", 13.5F, FontStyle.Bold, GraphicsUnit.Point);
+            _lblDoneSummary.Font = new Font("Segoe UI Semibold", 13F, FontStyle.Bold, GraphicsUnit.Point);
             _lblDoneSummary.ForeColor = AccentGreen;
             _lblDoneSummary.Location = new Point(20, 16);
             _lblDoneSummary.Size = new Size(544, 30);
@@ -379,6 +402,14 @@ namespace ReduzTamanho
             _lstDoneResults.ForeColor = PrimaryText;
             _lstDoneResults.HorizontalScrollbar = true;
             _lstDoneResults.IntegralHeight = false;
+
+            Label lblCopyHint = new Label();
+            lblCopyHint.Text = "Dica: selecione uma linha e pressione Ctrl+C para copiar.";
+            lblCopyHint.Font = new Font("Segoe UI", 8.25F, FontStyle.Regular, GraphicsUnit.Point);
+            lblCopyHint.ForeColor = SecondaryText;
+            lblCopyHint.Location = new Point(0, 304);
+            lblCopyHint.Size = new Size(308, 24);
+            lblCopyHint.TextAlign = ContentAlignment.MiddleLeft;
 
             _btnOpenFolder = new Button();
             _btnOpenFolder.Text = "Abrir pasta";
@@ -407,10 +438,83 @@ namespace ReduzTamanho
 
             _panelDone.Controls.Add(summaryCard);
             _panelDone.Controls.Add(_lstDoneResults);
+            _panelDone.Controls.Add(lblCopyHint);
             _panelDone.Controls.Add(_btnOpenFolder);
             _panelDone.Controls.Add(_btnClose);
 
             this.Controls.Add(_panelDone);
+        }
+
+        public void ReceiveExternalFiles(IEnumerable<string> paths)
+        {
+            if (paths == null || this.IsDisposed)
+            {
+                return;
+            }
+
+            List<string> batch = new List<string>(paths);
+            if (batch.Count == 0)
+            {
+                return;
+            }
+
+            // Se o handle ainda não existir (corrida inicial no arranque), adiciona diretamente com lock;
+            // o evento Load / ShowState exibirá todos os arquivos acumulados.
+            if (!this.IsHandleCreated)
+            {
+                AddFiles(batch);
+                return;
+            }
+
+            if (this.InvokeRequired)
+            {
+                try
+                {
+                    this.BeginInvoke(new Action(delegate()
+                    {
+                        ReceiveExternalFilesOnUiThread(batch);
+                    }));
+                }
+                catch
+                {
+                    // Ignora se a janela foi fechada durante o envio.
+                }
+            }
+            else
+            {
+                ReceiveExternalFilesOnUiThread(batch);
+            }
+        }
+
+        private void ReceiveExternalFilesOnUiThread(List<string> paths)
+        {
+            if (this.IsDisposed)
+            {
+                return;
+            }
+
+            // Se a janela já estava na tela "Concluído", inicia um novo lote limpo para os novos arquivos.
+            if (_state == UiState.Completed && !_isBusy)
+            {
+                lock (_jobsLock)
+                {
+                    _jobs.Clear();
+                    _jobPathSet.Clear();
+                }
+                _results.Clear();
+                AddFiles(paths);
+                ShowState(UiState.SelectMode);
+            }
+            else
+            {
+                AddFiles(paths);
+            }
+
+            if (this.WindowState == FormWindowState.Minimized)
+            {
+                this.WindowState = FormWindowState.Normal;
+            }
+            this.Activate();
         }
 
         public void AddFiles(IEnumerable<string> paths)
@@ -457,7 +561,7 @@ namespace ReduzTamanho
                 }
             }
 
-            if (addedAny)
+            if (addedAny && this.IsHandleCreated && !this.IsDisposed)
             {
                 RefreshFileListUi();
             }
@@ -465,9 +569,17 @@ namespace ReduzTamanho
 
         private void RefreshFileListUi()
         {
+            if (this.IsDisposed)
+            {
+                return;
+            }
+
             if (this.InvokeRequired)
             {
-                this.BeginInvoke(new Action(RefreshFileListUi));
+                if (this.IsHandleCreated)
+                {
+                    this.BeginInvoke(new Action(RefreshFileListUi));
+                }
                 return;
             }
 
@@ -489,21 +601,41 @@ namespace ReduzTamanho
                     FormatHelper.FormatBytes(j.OriginalBytes)));
             }
             _lstSelectFiles.EndUpdate();
+            UiHelpers.UpdateHorizontalExtent(_lstSelectFiles);
 
             if (_state == UiState.SelectMode)
             {
-                if (snapshot.Count == 1)
+                if (IsAudioMode)
                 {
-                    _lblSubtitle.Text = string.Format(
-                        "1 vídeo selecionado ({0}). O arquivo original nunca é alterado —\nserá criada uma cópia reduzida na mesma pasta.",
-                        FormatHelper.FormatBytes(totalBytes));
+                    if (snapshot.Count == 1)
+                    {
+                        _lblSubtitle.Text = string.Format(
+                            "1 arquivo WAV selecionado ({0}). O arquivo original nunca é alterado —\nserá criado um arquivo MP3 com o mesmo nome na mesma pasta.",
+                            FormatHelper.FormatBytes(totalBytes));
+                    }
+                    else
+                    {
+                        _lblSubtitle.Text = string.Format(
+                            "{0} arquivos WAV selecionados ({1} no total). Processamento em fila.\nOs arquivos originais nunca são alterados — serão criados arquivos MP3 na mesma pasta.",
+                            snapshot.Count,
+                            FormatHelper.FormatBytes(totalBytes));
+                    }
                 }
                 else
                 {
-                    _lblSubtitle.Text = string.Format(
-                        "{0} vídeos selecionados ({1} no total). Processamento em fila.\nOs arquivos originais nunca são alterados — serão criadas cópias reduzidas.",
-                        snapshot.Count,
-                        FormatHelper.FormatBytes(totalBytes));
+                    if (snapshot.Count == 1)
+                    {
+                        _lblSubtitle.Text = string.Format(
+                            "1 vídeo selecionado ({0}). O arquivo original nunca é alterado —\nserá criada uma cópia reduzida na mesma pasta.",
+                            FormatHelper.FormatBytes(totalBytes));
+                    }
+                    else
+                    {
+                        _lblSubtitle.Text = string.Format(
+                            "{0} vídeos selecionados ({1} no total). Processamento em fila.\nOs arquivos originais nunca são alterados — serão criadas cópias reduzidas.",
+                            snapshot.Count,
+                            FormatHelper.FormatBytes(totalBytes));
+                    }
                 }
             }
         }
@@ -523,18 +655,22 @@ namespace ReduzTamanho
             }
             else if (state == UiState.Compressing)
             {
-                _lblTitle.Text = FormatHelper.GetModeDisplayName(_selectedMode);
-                _lblSubtitle.Text = "Aguarde enquanto a cópia reduzida é criada.\nO arquivo original permanece intacto.";
+                _lblTitle.Text = FormatHelper.GetModeDisplayName(_jobKind, _selectedMode);
+                _lblSubtitle.Text = IsAudioMode
+                    ? "Aguarde enquanto os arquivos MP3 são criados.\nOs arquivos WAV originais permanecem intactos."
+                    : "Aguarde enquanto a cópia reduzida é criada.\nO arquivo original permanece intacto.";
                 _btnCancelProgress.Enabled = true;
             }
             else if (state == UiState.Completed)
             {
                 _lblTitle.Text = "Conversão finalizada";
-                _lblSubtitle.Text = "O arquivo original foi mantido intacto. A cópia reduzida foi salva na mesma pasta.";
+                _lblSubtitle.Text = IsAudioMode
+                    ? "Os arquivos WAV originais foram mantidos intactos. Os arquivos MP3 foram salvos na mesma pasta."
+                    : "O arquivo original foi mantido intacto. A cópia reduzida foi salva na mesma pasta.";
             }
             else
             {
-                _lblTitle.Text = "Reduzir tamanho do vídeo";
+                _lblTitle.Text = IsAudioMode ? "Converter WAV para MP3" : "Reduzir tamanho do vídeo";
                 RefreshFileListUi();
             }
         }
@@ -553,6 +689,7 @@ namespace ReduzTamanho
 
             _selectedMode = mode;
             _isBusy = true;
+            _closeAfterCancel = false;
             _results.Clear();
             _cts = new CancellationTokenSource();
 
@@ -564,7 +701,9 @@ namespace ReduzTamanho
                 {
                     ShowState(UiState.DownloadingFfmpeg);
                     _lblProgressHeading.Text = "Baixando FFmpeg automaticamente...";
-                    _lblProgressFile.Text = "O FFmpeg é necessário para reduzir os vídeos e será salvo no seu computador para uso offline.";
+                    _lblProgressFile.Text = IsAudioMode
+                        ? "O FFmpeg é necessário para converter os arquivos e será salvo no seu computador para uso offline."
+                        : "O FFmpeg é necessário para reduzir os vídeos e será salvo no seu computador para uso offline.";
                     _lblProgressDetail.Text = "Conectando ao servidor...";
                     _progressBar.Style = ProgressBarStyle.Marquee;
 
@@ -574,32 +713,18 @@ namespace ReduzTamanho
                         {
                             return;
                         }
-                        if (info.TotalBytes > 0)
-                        {
-                            if (_progressBar.Style != ProgressBarStyle.Continuous)
-                            {
-                                _progressBar.Style = ProgressBarStyle.Continuous;
-                            }
-                            int val = info.Percent;
-                            if (val < 0) val = 0;
-                            if (val > 100) val = 100;
-                            _progressBar.Value = val;
-                        }
-                        else if (info.Stage != null && info.Stage.IndexOf("Extraindo", StringComparison.OrdinalIgnoreCase) >= 0)
-                        {
-                            _progressBar.Style = ProgressBarStyle.Marquee;
-                        }
-                        _lblProgressDetail.Text = info.Stage ?? string.Empty;
+                        UiHelpers.ApplyDownloadProgress(_progressBar, _lblProgressDetail, info);
                     });
 
                     ffmpeg = await FfmpegManager.DownloadAndInstallAsync(dlProgress, _cts.Token);
                 }
 
-                // 2. Processa a fila de vídeos um por vez
+                // 2. Processa a fila de arquivos um por vez
                 ShowState(UiState.Compressing);
                 _progressBar.Style = ProgressBarStyle.Continuous;
                 _progressBar.Value = 0;
 
+                string itemWord = IsAudioMode ? "Arquivo" : "Vídeo";
                 int index = 0;
                 while (true)
                 {
@@ -619,9 +744,10 @@ namespace ReduzTamanho
                         break;
                     }
 
-                    _lblProgressHeading.Text = string.Format("Vídeo {0} de {1}", index + 1, totalNow);
+                    _lblProgressHeading.Text = string.Format("{0} {1} de {2}", itemWord, index + 1, totalNow);
                     _lblProgressFile.Text = Path.GetFileName(currentJob.InputPath);
-                    _lblProgressDetail.Text = "Analisando vídeo...";
+                    _lblProgressDetail.Text = IsAudioMode ? "Analisando áudio..." : "Analisando vídeo...";
+                    _progressBar.Style = ProgressBarStyle.Continuous;
                     _progressBar.Value = 0;
 
                     int capturedIndex = index;
@@ -630,7 +756,7 @@ namespace ReduzTamanho
 
                     Action<CompressionProgress> onProgress = delegate(CompressionProgress p)
                     {
-                        if (this.IsDisposed)
+                        if (this.IsDisposed || !this.IsHandleCreated)
                         {
                             return;
                         }
@@ -645,12 +771,26 @@ namespace ReduzTamanho
                             {
                                 totalDynamic = _jobs.Count;
                             }
-                            _lblProgressHeading.Text = string.Format("Vídeo {0} de {1}", capturedIndex + 1, totalDynamic);
+                            _lblProgressHeading.Text = string.Format("{0} {1} de {2}", itemWord, capturedIndex + 1, totalDynamic);
 
-                            int barVal = (int)Math.Round(p.Percent);
-                            if (barVal < 0) barVal = 0;
-                            if (barVal > 100) barVal = 100;
-                            _progressBar.Value = barVal;
+                            if (p.IsIndeterminate)
+                            {
+                                if (_progressBar.Style != ProgressBarStyle.Marquee)
+                                {
+                                    _progressBar.Style = ProgressBarStyle.Marquee;
+                                }
+                            }
+                            else
+                            {
+                                if (_progressBar.Style != ProgressBarStyle.Continuous)
+                                {
+                                    _progressBar.Style = ProgressBarStyle.Continuous;
+                                }
+                                int barVal = (int)Math.Round(p.Percent);
+                                if (barVal < 0) barVal = 0;
+                                if (barVal > 100) barVal = 100;
+                                _progressBar.Value = barVal;
+                            }
 
                             string detail = p.StatusText;
                             if (p.Elapsed.TotalSeconds >= 1.0)
@@ -667,6 +807,18 @@ namespace ReduzTamanho
 
                     CompressionResult result = await Task.Run(delegate()
                     {
+                        if (IsAudioMode)
+                        {
+                            return VideoCompressor.ConvertWavToMp3Single(
+                                capturedFfmpeg,
+                                currentJob,
+                                _selectedMode,
+                                capturedIndex,
+                                totalNow,
+                                onProgress,
+                                token);
+                        }
+
                         return VideoCompressor.CompressSingle(
                             capturedFfmpeg,
                             currentJob,
@@ -685,28 +837,30 @@ namespace ReduzTamanho
                     index++;
                 }
 
-                if (_cts.IsCancellationRequested)
+                if (!_closeAfterCancel)
                 {
-                    ShowCompletedState(true);
-                }
-                else
-                {
-                    ShowCompletedState(false);
+                    ShowCompletedState(_cts.IsCancellationRequested);
                 }
             }
             catch (OperationCanceledException)
             {
-                ShowCompletedState(true);
+                if (!_closeAfterCancel)
+                {
+                    ShowCompletedState(true);
+                }
             }
             catch (Exception ex)
             {
-                MessageBox.Show(
-                    this,
-                    ex.Message,
-                    "Não foi possível concluir",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Error);
-                ShowState(UiState.SelectMode);
+                if (!_closeAfterCancel)
+                {
+                    MessageBox.Show(
+                        this,
+                        ex.Message,
+                        "Não foi possível concluir",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Error);
+                    ShowState(UiState.SelectMode);
+                }
             }
             finally
             {
@@ -715,6 +869,10 @@ namespace ReduzTamanho
                 {
                     _cts.Dispose();
                     _cts = null;
+                }
+                if (_closeAfterCancel && !this.IsDisposed)
+                {
+                    this.Close();
                 }
             }
         }
@@ -756,13 +914,15 @@ namespace ReduzTamanho
                     totalOrig += r.OriginalBytes;
                     totalOut += r.OutputBytes;
                     string deltaText = FormatDelta(r.OriginalBytes, r.OutputBytes);
-                    string audioNote = r.AudioReencoded ? " [áudio convertido p/ AAC]" : "";
-                    _lstDoneResults.Items.Add(string.Format("{0} -> {1} ({2})  |  {3}{4}",
+                    string audioNote = (!IsAudioMode && r.AudioReencoded) ? " [áudio convertido p/ AAC]" : "";
+                    string largerNote = (r.OriginalBytes > 0 && r.OutputBytes >= r.OriginalBytes) ? " [maior que o original]" : "";
+                    _lstDoneResults.Items.Add(string.Format("{0} -> {1} ({2})  |  {3}{4}{5}",
                         FormatHelper.FormatBytes(r.OriginalBytes),
                         FormatHelper.FormatBytes(r.OutputBytes),
                         deltaText,
                         Path.GetFileName(r.OutputPath),
-                        audioNote));
+                        audioNote,
+                        largerNote));
                 }
                 else
                 {
@@ -772,30 +932,59 @@ namespace ReduzTamanho
             }
 
             _lstDoneResults.EndUpdate();
+            UiHelpers.UpdateHorizontalExtent(_lstDoneResults);
 
             if (wasCanceled)
             {
                 _lblDoneSummary.ForeColor = SecondaryText;
-                _lblDoneSummary.Text = okCount > 0
-                    ? string.Format("Cancelado ({0} vídeo(s) já concluído(s))", okCount)
-                    : "Operação cancelada";
+                if (okCount > 0)
+                {
+                    _lblDoneSummary.Text = IsAudioMode
+                        ? string.Format("Cancelado ({0} arquivo(s) já concluído(s))", okCount)
+                        : string.Format("Cancelado ({0} vídeo(s) já concluído(s))", okCount);
+                }
+                else
+                {
+                    _lblDoneSummary.Text = "Operação cancelada";
+                }
             }
             else if (errCount == 0 && okCount > 0)
             {
-                _lblDoneSummary.ForeColor = AccentGreen;
-                _lblDoneSummary.Text = okCount == 1
-                    ? "Vídeo reduzido com sucesso!"
-                    : string.Format("{0} vídeos reduzidos com sucesso!", okCount);
+                if (totalOrig > 0 && totalOut >= totalOrig)
+                {
+                    _lblDoneSummary.ForeColor = AccentOrange;
+                    _lblDoneSummary.Text = okCount == 1
+                        ? "Concluído (atenção: arquivo ficou maior que o original)"
+                        : "Concluído (atenção: arquivos ficaram maiores no total)";
+                }
+                else
+                {
+                    _lblDoneSummary.ForeColor = AccentGreen;
+                    if (IsAudioMode)
+                    {
+                        _lblDoneSummary.Text = okCount == 1
+                            ? "Arquivo convertido para MP3 com sucesso!"
+                            : string.Format("{0} arquivos convertidos para MP3 com sucesso!", okCount);
+                    }
+                    else
+                    {
+                        _lblDoneSummary.Text = okCount == 1
+                            ? "Vídeo reduzido com sucesso!"
+                            : string.Format("{0} vídeos reduzidos com sucesso!", okCount);
+                    }
+                }
             }
             else if (okCount > 0 && errCount > 0)
             {
-                _lblDoneSummary.ForeColor = Color.FromArgb(190, 115, 20);
+                _lblDoneSummary.ForeColor = AccentOrange;
                 _lblDoneSummary.Text = string.Format("{0} concluído(s), {1} com erro", okCount, errCount);
             }
             else
             {
                 _lblDoneSummary.ForeColor = AccentRed;
-                _lblDoneSummary.Text = "Não foi possível reduzir o vídeo";
+                _lblDoneSummary.Text = IsAudioMode
+                    ? "Não foi possível converter o arquivo"
+                    : "Não foi possível reduzir o vídeo";
             }
 
             if (okCount > 0 && totalOrig > 0)
@@ -882,10 +1071,40 @@ namespace ReduzTamanho
             }
         }
 
+        private void OnFormKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Escape)
+            {
+                e.Handled = true;
+                this.Close();
+                return;
+            }
+
+            if (e.Control && e.KeyCode == Keys.C)
+            {
+                if (_panelDone.Visible && _lstDoneResults.SelectedItem != null)
+                {
+                    UiHelpers.CopySelectedItemToClipboard(_lstDoneResults);
+                    e.Handled = true;
+                }
+                else if (_panelSelect.Visible && _lstSelectFiles.SelectedItem != null)
+                {
+                    UiHelpers.CopySelectedItemToClipboard(_lstSelectFiles);
+                    e.Handled = true;
+                }
+            }
+        }
+
         private void OnFormClosing(object sender, FormClosingEventArgs e)
         {
             if (_isBusy && e.CloseReason == CloseReason.UserClosing)
             {
+                if (_closeAfterCancel)
+                {
+                    e.Cancel = true;
+                    return;
+                }
+
                 DialogResult answer = MessageBox.Show(
                     this,
                     "Ainda há uma operação em andamento. Deseja cancelar e sair?",
@@ -893,13 +1112,13 @@ namespace ReduzTamanho
                     MessageBoxButtons.YesNo,
                     MessageBoxIcon.Question);
 
-                if (answer != DialogResult.Yes)
-                {
-                    e.Cancel = true;
-                    return;
-                }
+                e.Cancel = true;
 
-                CancelActiveWork();
+                if (answer == DialogResult.Yes)
+                {
+                    _closeAfterCancel = true;
+                    CancelActiveWork();
+                }
             }
         }
     }

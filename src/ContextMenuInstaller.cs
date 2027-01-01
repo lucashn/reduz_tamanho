@@ -7,9 +7,13 @@ namespace ReduzTamanho
 {
     public static class ContextMenuInstaller
     {
-        private const string VerbName = "ReduzTamanho";
-        private const string MenuLabel = "Reduzir tamanho do vídeo";
-        private const string MainKeyPath = @"Software\Classes\*\shell\" + VerbName;
+        private const string VideoVerbName = "ReduzTamanho";
+        private const string VideoMenuLabel = "Reduzir tamanho do vídeo";
+        private const string VideoKeyPath = @"Software\Classes\*\shell\" + VideoVerbName;
+
+        private const string WavVerbName = "ReduzTamanhoWav";
+        private const string WavMenuLabel = "Converter WAV para MP3";
+        private const string WavKeyPath = @"Software\Classes\*\shell\" + WavVerbName;
 
         private const string VideoAppliesTo =
             "System.FileExtension:=.mp4 OR " +
@@ -30,10 +34,12 @@ namespace ReduzTamanho
             "System.FileExtension:=.vob OR " +
             "System.FileExtension:=.ogv";
 
+        private const string WavAppliesTo = "System.FileExtension:=.wav";
+
         private static readonly string[] LegacyKeyPaths = new string[]
         {
-            @"Software\Classes\SystemFileAssociations\video\shell\" + VerbName,
-            @"Software\Classes\SystemFileAssociations\.flv\shell\" + VerbName
+            @"Software\Classes\SystemFileAssociations\video\shell\" + VideoVerbName,
+            @"Software\Classes\SystemFileAssociations\.flv\shell\" + VideoVerbName
         };
 
         private const uint SHCNE_ASSOCCHANGED = 0x08000000u;
@@ -44,12 +50,22 @@ namespace ReduzTamanho
 
         public static string RegisteredKeyPath
         {
-            get { return @"HKCU\" + MainKeyPath; }
+            get { return @"HKCU\" + VideoKeyPath; }
+        }
+
+        public static string RegisteredWavKeyPath
+        {
+            get { return @"HKCU\" + WavKeyPath; }
         }
 
         public static string AppliesToFilter
         {
             get { return VideoAppliesTo; }
+        }
+
+        public static string WavAppliesToFilter
+        {
+            get { return WavAppliesTo; }
         }
 
         public static void Install(string exePath)
@@ -65,35 +81,47 @@ namespace ReduzTamanho
 
             RemoveLegacyKeys();
 
-            using (RegistryKey verbKey = Registry.CurrentUser.CreateSubKey(MainKeyPath))
+            InstallVerb(VideoKeyPath, VideoMenuLabel, iconValue, VideoAppliesTo, commandValue);
+            InstallVerb(WavKeyPath, WavMenuLabel, iconValue, WavAppliesTo, commandValue);
+
+            NotifyShellChanged();
+        }
+
+        private static void InstallVerb(
+            string keyPath,
+            string menuLabel,
+            string iconValue,
+            string appliesTo,
+            string commandValue)
+        {
+            using (RegistryKey verbKey = Registry.CurrentUser.CreateSubKey(keyPath))
             {
                 if (verbKey == null)
                 {
-                    throw new InvalidOperationException("Não foi possível criar a chave do registro: HKCU\\" + MainKeyPath);
+                    throw new InvalidOperationException("Não foi possível criar a chave do registro: HKCU\\" + keyPath);
                 }
 
-                verbKey.SetValue(string.Empty, MenuLabel, RegistryValueKind.String);
-                verbKey.SetValue("MUIVerb", MenuLabel, RegistryValueKind.String);
+                verbKey.SetValue(string.Empty, menuLabel, RegistryValueKind.String);
+                verbKey.SetValue("MUIVerb", menuLabel, RegistryValueKind.String);
                 verbKey.SetValue("Icon", iconValue, RegistryValueKind.String);
                 verbKey.SetValue("MultiSelectModel", "Player", RegistryValueKind.String);
-                verbKey.SetValue("AppliesTo", VideoAppliesTo, RegistryValueKind.String);
+                verbKey.SetValue("AppliesTo", appliesTo, RegistryValueKind.String);
 
                 using (RegistryKey commandKey = verbKey.CreateSubKey("command"))
                 {
                     if (commandKey == null)
                     {
-                        throw new InvalidOperationException("Não foi possível criar a subchave command em: HKCU\\" + MainKeyPath);
+                        throw new InvalidOperationException("Não foi possível criar a subchave command em: HKCU\\" + keyPath);
                     }
                     commandKey.SetValue(string.Empty, commandValue, RegistryValueKind.String);
                 }
             }
-
-            NotifyShellChanged();
         }
 
         public static void Uninstall()
         {
-            DeleteKeyTreeSafe(MainKeyPath);
+            DeleteKeyTreeSafe(VideoKeyPath);
+            DeleteKeyTreeSafe(WavKeyPath);
             RemoveLegacyKeys();
             NotifyShellChanged();
         }
@@ -107,7 +135,31 @@ namespace ReduzTamanho
                 expectedExePath = Path.GetFullPath(currentExePath);
             }
 
-            using (RegistryKey verbKey = Registry.CurrentUser.OpenSubKey(MainKeyPath, false))
+            string videoPath;
+            InstallStatus videoStatus = GetVerbStatus(VideoKeyPath, expectedExePath, out videoPath);
+
+            string wavPath;
+            InstallStatus wavStatus = GetVerbStatus(WavKeyPath, expectedExePath, out wavPath);
+
+            registeredExePath = !string.IsNullOrEmpty(videoPath) ? videoPath : wavPath;
+
+            if (videoStatus == InstallStatus.NotInstalled && wavStatus == InstallStatus.NotInstalled)
+            {
+                return InstallStatus.NotInstalled;
+            }
+
+            if (videoStatus == InstallStatus.InstalledCurrentPath && wavStatus == InstallStatus.InstalledCurrentPath)
+            {
+                return InstallStatus.InstalledCurrentPath;
+            }
+
+            return InstallStatus.InstalledOtherPath;
+        }
+
+        private static InstallStatus GetVerbStatus(string keyPath, string expectedExePath, out string registeredExePath)
+        {
+            registeredExePath = null;
+            using (RegistryKey verbKey = Registry.CurrentUser.OpenSubKey(keyPath, false))
             {
                 if (verbKey == null)
                 {
